@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import termios
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -9,7 +10,7 @@ from dataclasses import dataclass
 import serial
 from serial.tools import list_ports
 
-from .protocol import BAUD_RATE, Direction, Frame, FrameDecoder, SequenceCounter
+from .protocol import BAUD_RATE, Frame, FrameDecoder
 
 CH340_VENDOR_ID = 0x1A86
 READ_TIMEOUT_S = 0.1
@@ -59,21 +60,20 @@ class SerialLink:
     ) -> None:
         self._on_receive = on_receive
         self._on_error = on_error
-        self._sequence = SequenceCounter()
         self._write_lock = threading.Lock()
         self._stop = threading.Event()
         self._port = serial.Serial(device, BAUD_RATE, timeout=READ_TIMEOUT_S)
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()
 
-    def send(self, payload: bytes, expect_ack: bool = False) -> Frame:
-        """Wrap ``payload`` in a frame, write it and return the frame sent."""
+    def write(self, frame: Frame) -> None:
+        data = frame.encode()
         with self._write_lock:
-            sequence = self._sequence.next() if expect_ack else 0
-            frame = Frame(Direction.TO_DEVICE, sequence, payload)
-            self._port.write(frame.encode())
-            self._port.flush()
-        return frame
+            try:
+                self._port.write(data)
+                self._port.flush()
+            except termios.error as error:  # e.g. the adapter was unplugged
+                raise serial.SerialException(f"write failed: {error}") from error
 
     def close(self) -> None:
         self._stop.set()

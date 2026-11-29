@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import queue
 import tkinter as tk
+from collections.abc import Callable
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
-from . import protocol
+from . import protocol, settings
 from .channel_page import ChannelPage
 from .commands import CHANNELS
+from .device_page import PAGE_TITLE as DEVICE_PAGE_TITLE
+from .device_page import DeviceActions, DevicePage
 from .session import AmplifierSession, Event, EventKind
+from .settings import DeviceSettings
 from .transport import PortInfo, list_serial_ports
 
 POLL_INTERVAL_MS = 50
@@ -23,6 +27,8 @@ _LOG_PREFIX = {
     EventKind.UNPARSED: "<- unparsed          ",
     EventKind.INFO: "",
     EventKind.DEVICE_FOUND: "amplifier found, ID ",
+    EventKind.DEVICE_NAME: "amplifier name: ",
+    EventKind.SETTINGS: "",
     EventKind.PORT_ERROR: "port error: ",
 }
 
@@ -44,9 +50,23 @@ class MainWindow(ttk.Frame):
         self._build_connection_row()
         pages = ttk.Notebook(self)
         pages.pack(fill="both", expand=True, pady=(8, 0))
-        for channel in CHANNELS:
-            pages.add(ChannelPage(pages, channel, self._send_commands), text=channel.name)
+        self._channel_pages = [ChannelPage(pages, channel, self._send_commands) for channel in CHANNELS]
+        for page in self._channel_pages:
+            pages.add(page, text=page.channel.name)
+        self._device_page = DevicePage(pages, DeviceActions(
+            send=self._send_commands,
+            read_settings=lambda: self._with_amplifier(lambda session: session.request_settings()),
+            rename=lambda name: self._with_amplifier(lambda session: session.rename_device(name)),
+            recall_preset=lambda number: self._with_amplifier(lambda session: session.recall_preset(number)),
+            store_preset=lambda number, name: self._with_amplifier(
+                lambda session: session.store_preset(number, name)),
+            factory_reset=lambda: self._with_amplifier(lambda session: session.factory_reset()),
+            save_file=self._save_settings_file,
+            load_file=self._load_settings_file,
+        ))
+        pages.add(self._device_page, text=DEVICE_PAGE_TITLE)
         pages.add(self._build_traffic_page(pages), text="Traffic")
+        self._show_settings(settings.default_device_settings())
         ttk.Label(self, textvariable=self._status, anchor="w").pack(fill="x", pady=(6, 0))
 
         self.pack(fill="both", expand=True)
@@ -95,7 +115,8 @@ class MainWindow(ttk.Frame):
         scrollbar.config(command=self._log.yview)
         self._log.tag_config(EventKind.SENT.value, foreground="#1a5fb4")
         self._log.tag_config(EventKind.RECEIVED.value, foreground="#26a269")
-        self._log.tag_config(EventKind.DEVICE_FOUND.value, foreground="#26a269")
+        for kind in (EventKind.DEVICE_FOUND, EventKind.DEVICE_NAME, EventKind.SETTINGS):
+            self._log.tag_config(kind.value, foreground="#26a269")
         self._log.tag_config(EventKind.UNPARSED.value, foreground="#a51d2d")
         self._log.tag_config(EventKind.PORT_ERROR.value, foreground="#a51d2d")
         self._log.tag_config(EventKind.INFO.value, foreground="#5e5c64")
@@ -153,14 +174,61 @@ class MainWindow(ttk.Frame):
             self._session.scan()
 
     def _send_commands(self, bodies: list[bytes]) -> None:
+        self._with_amplifier(lambda session: session.send_commands(bodies))
+
+    def _with_amplifier(self, action: Callable[[AmplifierSession], None]) -> None:
+        """Run ``action`` if an amplifier has answered; otherwise tell the user why not."""
         if self._session is None:
             messagebox.showwarning(APP_TITLE, "Connect to the amplifier first.")
-            return
-        if self._session.device_id is None:
+        elif self._session.device_id is None:
             messagebox.showwarning(APP_TITLE, "No amplifier has answered yet. Press Scan and check the "
                                               "Traffic page.")
+        else:
+            action(self._session)
+
+    # --- settings ---------------------------------------------------------------
+
+    def _show_settings(self, device: DeviceSettings) -> None:
+        for page, channel_settings in zip(self._channel_pages, device.channels):
+            page.show(channel_settings)
+        self._device_page.show(device)
+
+    def _collect_settings(self) -> DeviceSettings:
+        device = DeviceSettings(channels=[page.collect() for page in self._channel_pages])
+        self._device_page.collect(device)
+        return device
+
+    def _save_settings_file(self) -> None:
+        try:
+            device = self._collect_settings()
+        except ValueError as error:
+            messagebox.showwarning(APP_TITLE, str(error))
             return
-        self._session.send_commands(bodies)
+        path = filedialog.asksaveasfilename(defaultextension=".json", initialfile="mk-audio-settings.json")
+        if path and self._written(path, lambda: settings.save_file(path, device)):
+            self._status.set(f"Settings saved to {path}")
+
+    @staticmethod
+    def _written(path: str, write: Callable[[], None]) -> bool:
+        """Run a file-writing action; tell the user if it fails."""
+        try:
+            write()
+        except OSError as error:
+            messagebox.showerror(APP_TITLE, f"Cannot save {path}:\n{error}")
+            return False
+        return True
+
+    def _load_settings_file(self) -> None:
+        path = filedialog.askopenfilename(filetypes=[("Settings", "*.json"), ("All files", "*")])
+        if not path:
+            return
+        try:
+            device = settings.load_file(path)
+        except (OSError, ValueError) as error:
+            messagebox.showerror(APP_TITLE, f"Cannot load {path}:\n{error}")
+            return
+        self._show_settings(device)
+        self._status.set(f"Loaded {path} - nothing has been sent to the amplifier")
 
     def _send_raw(self) -> None:
         try:
@@ -169,7 +237,10 @@ class MainWindow(ttk.Frame):
             messagebox.showwarning(APP_TITLE, "The payload is not valid hex, e.g. 'FF EC'.")
             return
         if payload and self._session is not None:
-            self._session.send_raw(payload, self._expect_ack.get())
+            try:
+                self._session.send_raw(payload, self._expect_ack.get())
+            except ValueError as error:
+                messagebox.showwarning(APP_TITLE, str(error))
 
     # --- events and log -----------------------------------------------------------
 
@@ -182,6 +253,11 @@ class MainWindow(ttk.Frame):
             self._append_log(_LOG_PREFIX[event.kind] + event.text, event.kind)
             if event.kind is EventKind.DEVICE_FOUND:
                 self._status.set(f"Amplifier found, ID {event.text}")
+            elif event.kind is EventKind.DEVICE_NAME:
+                self._device_page.show_name(event.text)
+            elif event.kind is EventKind.SETTINGS and event.settings is not None:
+                self._show_settings(event.settings)
+                self._status.set("Controls show the amplifier's settings")
             elif event.kind is EventKind.PORT_ERROR and self._session is not None:
                 self._disconnect(f"Port error: {event.text}")
         self._window.after(POLL_INTERVAL_MS, self._process_events)
@@ -201,8 +277,13 @@ class MainWindow(ttk.Frame):
     def _save_log(self) -> None:
         path = filedialog.asksaveasfilename(defaultextension=".log", initialfile="mk-audio-traffic.log")
         if path:
-            with open(path, "w", encoding="utf-8") as file:
-                file.write(self._log.get("1.0", "end"))
+            text = self._log.get("1.0", "end")
+            self._written(path, lambda: self._write_text(path, text))
+
+    @staticmethod
+    def _write_text(path: str, text: str) -> None:
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(text)
 
     def _on_close(self) -> None:
         if self._session is not None:
@@ -213,6 +294,6 @@ class MainWindow(ttk.Frame):
 def run() -> None:
     root = tk.Tk()
     root.title(APP_TITLE)
-    root.minsize(1100, 790)
+    root.minsize(1120, 800)
     MainWindow(root)
     root.mainloop()

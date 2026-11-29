@@ -5,71 +5,198 @@ import time
 import tty
 import unittest
 
-from mk_audio import commands
+from mk_audio import commands, session
 from mk_audio.commands import CHANNELS
 from mk_audio.protocol import Direction, Frame, FrameDecoder
 from mk_audio.session import AmplifierSession, EventKind
+from tests import dump_builder
 
 DEVICE_ID = bytes(range(0x10, 0x1C))
 
 
 class FakeAmplifier(threading.Thread):
-    """Answers the device query and acknowledges every numbered frame."""
+    """Behaves as the original program expects the amplifier to behave."""
 
-    def __init__(self, master_fd: int) -> None:
+    def __init__(self, master_fd: int, acknowledge: bool = True) -> None:
         super().__init__(daemon=True)
         self._fd = master_fd
+        self._acknowledge = acknowledge
         self.received: list[Frame] = []
+        self.replies: dict[bytes, bytes] = {}  # extra reactions: command -> reply data
 
     def run(self) -> None:
         decoder = FrameDecoder()
         while True:
             try:
-                data = os.read(self._fd, 256)
+                data = os.read(self._fd, 4096)
             except OSError:
                 return
             for frame in decoder.feed(data):
                 self.received.append(frame)
-                if frame.payload == b"\xff\xec":
-                    self._reply(0, DEVICE_ID + b"\xec\x01")
-                elif frame.sequence:
-                    self._reply(frame.sequence, frame.payload)
+                self._react(frame)
 
-    def _reply(self, sequence: int, payload: bytes) -> None:
-        os.write(self._fd, Frame(Direction.FROM_DEVICE, sequence, payload).encode())
+    def _react(self, frame: Frame) -> None:
+        if frame.payload == b"\xff\xec":
+            self._reply(0, b"\xec\x01")
+        if frame.sequence and self._acknowledge:
+            os.write(self._fd, Frame(Direction.FROM_DEVICE, frame.sequence, b"", is_bare_ack=True).encode())
+        command = frame.payload[len(DEVICE_ID):]
+        if command == b"\xed":
+            self._reply(0, b"\xf1\xed\x7f")
+        elif command == b"\xff\xf2\x00\x01":
+            self._reply(0, b"\xf2\x00" + dump_builder.build())
+        elif command[:1] == b"\xf3":
+            self._reply(0, b"\xf1\xf3\x7f")
+        elif command in self.replies:
+            self._reply(0, self.replies[command])
+        elif command == b"\xff\xfb\x01":
+            self._reply(0, b"\xfb\x01\x00" + dump_builder.DEVICE_NAME.encode())
+
+    def _reply(self, sequence: int, data: bytes) -> None:
+        os.write(self._fd, Frame(Direction.FROM_DEVICE, sequence, DEVICE_ID + data).encode())
 
 
 class SessionTest(unittest.TestCase):
-    def test_scan_handshake_and_addressed_commands(self):
-        master, slave = pty.openpty()
-        tty.setraw(master)
-        amplifier = FakeAmplifier(master)
-        amplifier.start()
-        events = []
-        session = AmplifierSession(os.ttyname(slave), events.append)
-        try:
-            session.scan()
-            deadline = time.time() + 3
-            while session.device_id is None and time.time() < deadline:
-                time.sleep(0.02)
-            self.assertEqual(session.device_id, DEVICE_ID)
-            session.send_commands([commands.mute(CHANNELS[2], True)])
-            time.sleep(0.6)
-        finally:
-            session.close()
+    def setUp(self):
+        self.master, slave = pty.openpty()
+        tty.setraw(self.master)
+        self.slave_path = os.ttyname(slave)
+        self.events = []
 
-        payloads = [frame.payload.hex() for frame in amplifier.received]
-        device = DEVICE_ID.hex()
-        self.assertEqual(payloads, [
-            "ff" * 12, "ffec",
-            device + "f17f01", device + "f50001", device + "fffb01",
-            device + "0201007f",
+    def _start(self, acknowledge: bool = True) -> tuple[FakeAmplifier, AmplifierSession]:
+        amplifier = FakeAmplifier(self.master, acknowledge)
+        amplifier.start()
+        return amplifier, AmplifierSession(self.slave_path, self.events.append)
+
+    def _wait_for(self, kind: EventKind, count: int = 1, timeout: float = 4.0) -> None:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if sum(event.kind is kind for event in self.events) >= count:
+                return
+            time.sleep(0.02)
+        self.fail(f"no {kind} event; got {[e.kind.name + ':' + e.text for e in self.events][-8:]}")
+
+    @staticmethod
+    def _commands(amplifier: FakeAmplifier) -> list[str]:
+        return [frame.payload[len(DEVICE_ID):].hex() if frame.payload.startswith(DEVICE_ID)
+                else "broadcast:" + frame.payload.hex() for frame in amplifier.received]
+
+    def test_connect_reads_settings_and_disconnect_says_goodbye(self):
+        amplifier, link = self._start()
+        try:
+            link.scan()
+            self._wait_for(EventKind.SETTINGS)
+            self._wait_for(EventKind.DEVICE_NAME)
+            link.send_commands([commands.mute(CHANNELS[2], True)])
+            time.sleep(0.3)
+        finally:
+            link.close()
+        time.sleep(0.1)
+
+        self.assertEqual(self._commands(amplifier), [
+            "broadcast:" + "ff" * 12, "broadcast:ffec",
+            "f17f01", "f50001", "fffb01", "ed",   # discovery, connect
+            "fff20001", "f57f01",                 # read settings, done
+            "0201007f",                           # the user's command
+            "f17f01", "f07f002600",               # disconnect
         ])
-        sequences = [frame.sequence for frame in amplifier.received]
-        self.assertEqual(sequences, [0, 0, 1, 2, 3, 4])
-        kinds = [event.kind for event in events]
-        self.assertIn(EventKind.DEVICE_FOUND, kinds)
-        self.assertFalse([e.text for e in events if e.kind is EventKind.INFO], "every frame was acknowledged")
+        self.assertEqual([frame.sequence for frame in amplifier.received], [0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+        settings_event = next(e for e in self.events if e.kind is EventKind.SETTINGS)
+        self.assertEqual(settings_event.settings.device_name, dump_builder.DEVICE_NAME)
+        self.assertEqual(settings_event.settings.channels[3].delay_ms, 12.3)
+        self.assertFalse([e.text for e in self.events if e.kind is EventKind.INFO])
+
+    def test_preset_recall_reloads_settings(self):
+        amplifier, link = self._start()
+        try:
+            link.scan()
+            self._wait_for(EventKind.SETTINGS)
+            link.recall_preset(3)
+            self._wait_for(EventKind.SETTINGS, count=2)
+        finally:
+            link.close()
+        self.assertEqual(self._commands(amplifier)[8:13], ["f50001", "f30103", "f57f01", "fff20001", "f57f01"])
+
+    def test_preset_store_names_the_slot(self):
+        amplifier, link = self._start()
+        try:
+            link.scan()
+            self._wait_for(EventKind.SETTINGS)
+            link.store_preset(2, "Rock")
+            self._wait_for(EventKind.SETTINGS, count=2)
+        finally:
+            link.close()
+        self.assertEqual(self._commands(amplifier)[8:12],
+                         ["f30002", "da02" + b"Rock".hex() + "00" * 16, "fff20001", "f57f01"])
+        self.assertEqual(self._commands(amplifier).count("fff20001"), 2)  # one reload, not two
+
+    def test_unacknowledged_command_is_repeated_then_queue_is_dropped(self):
+        session.ACK_TIMEOUT_SCALE = 0.1
+        self.addCleanup(setattr, session, "ACK_TIMEOUT_SCALE", 1.0)
+        amplifier, link = self._start(acknowledge=False)
+        try:
+            link.scan()
+            self._wait_for(EventKind.INFO)
+        finally:
+            link.close()
+        sent = self._commands(amplifier)
+        self.assertEqual(sent[:5], ["broadcast:" + "ff" * 12, "broadcast:ffec", "f17f01", "f17f01", "f17f01"])
+        self.assertNotIn("f50001", sent)
+        self.assertIn("dropped 3 queued command(s)", next(e.text for e in self.events if e.kind is EventKind.INFO))
+
+    def test_heartbeat_is_sent_while_idle(self):
+        session.HEARTBEAT_IDLE_S = 0.2
+        self.addCleanup(setattr, session, "HEARTBEAT_IDLE_S", 2.0)
+        amplifier, link = self._start()
+        try:
+            link.scan()
+            self._wait_for(EventKind.SETTINGS)
+            time.sleep(0.7)
+        finally:
+            link.close()
+        sent = self._commands(amplifier)
+        self.assertIn("fa01", sent)
+        self.assertGreater(sent.index("fa01"), sent.index("ed"))
+        heartbeat = next(f for f in amplifier.received if f.payload.endswith(b"\xfa\x01"))
+        self.assertNotEqual(heartbeat.sequence, 0)
+
+    def test_status_replies_are_answered_like_the_original(self):
+        amplifier, link = self._start()
+        fir = commands.fir_bypass(CHANNELS[2], True)
+        amplifier.replies[fir] = b"\xf1\x0c\x7f"                                  # -> F5 7F
+        amplifier.replies[commands.mute(CHANNELS[0], True)] = b"\xf1\xf2\x00"       # -> failure
+        amplifier.replies[commands.mute(CHANNELS[1], True)] = b"\xf1\xed\x00\x7f"   # -> ignored
+        amplifier.replies[commands.mute(CHANNELS[2], True)] = b"\xf1\xf0\x00\x00"   # -> closed
+        try:
+            link.scan()
+            self._wait_for(EventKind.SETTINGS)
+            link.send_commands([fir] + [commands.mute(CHANNELS[index], True) for index in range(3)])
+            self._wait_for(EventKind.INFO, count=2)
+            time.sleep(0.2)
+        finally:
+            link.close()
+        sent = self._commands(amplifier)
+        self.assertEqual(sent[sent.index(fir.hex()) :][:5],
+                         [fir.hex(), "0200007f", "0200017f", "0201007f", "f57f01"])
+        self.assertEqual(sent.count("fff20001"), 1)
+        notes = [event.text for event in self.events if event.kind is EventKind.INFO]
+        self.assertEqual(notes, ["amplifier reported a failure: F2 00", "amplifier closed the session"])
+
+    def test_acknowledgement_timeouts_follow_the_original(self):
+        timeout = lambda body: session.ack_timeout_s(DEVICE_ID + body)  # noqa: E731
+        self.assertEqual(timeout(commands.preset_recall(1)), 1.0)
+        self.assertEqual(timeout(b"\xff\xf2\x00\x01"), 1.0)
+        self.assertEqual(timeout(b"\xed"), 0.4)
+        self.assertEqual(timeout(b"\xfa\x01"), 0.3)
+        self.assertEqual(session.ack_timeout_s(b"\xff" * 12 + b"\x01\x00\x00"), 0.5)
+
+    def test_commands_need_a_discovered_amplifier(self):
+        _amplifier, link = self._start()
+        try:
+            with self.assertRaises(RuntimeError):
+                link.send_commands([commands.mute(CHANNELS[0], True)])
+        finally:
+            link.close()
 
 
 if __name__ == "__main__":
