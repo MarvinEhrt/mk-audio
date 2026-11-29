@@ -7,6 +7,8 @@ The protocol was recovered from the Windows binary by static analysis.
 the speakers disconnected or the amplifier turned down, and compare the result
 on the amplifier's own display.
 
+![Out 1 page of the tool](docs/screenshot.png)
+
 ## Run
 
 ```bash
