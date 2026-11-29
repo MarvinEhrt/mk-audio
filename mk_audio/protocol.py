@@ -15,6 +15,8 @@ For a frame with seq != 0 the program waits for a reply starting with
 ``FD 32 E2 seq``. Replies use the same layout with the ``FD 32 E2`` marker;
 the program reads the sender's 12-byte device ID at offset 6 and the command
 byte at offset 18, i.e. the payload is ``device_id + command + data``.
+A reply with length 0 (``FD 32 E2 seq 00 00``) is a bare acknowledgement and
+has neither payload nor checksum.
 """
 
 from __future__ import annotations
@@ -46,10 +48,13 @@ class Frame:
     direction: Direction
     sequence: int
     payload: bytes
+    is_bare_ack: bool = False
 
     def encode(self) -> bytes:
         if not 0 <= self.sequence <= 0xFF:
             raise ValueError(f"sequence out of range: {self.sequence}")
+        if self.is_bare_ack:
+            return self.direction.value + bytes([self.sequence, 0, 0])
         length = len(self.payload) + 1
         if length > 0xFFFF:
             raise ValueError(f"payload too long: {len(self.payload)} bytes")
@@ -108,7 +113,8 @@ class FrameDecoder:
             length = int.from_bytes(self._buffer[4:6], "big")
             frame_end = HEADER_LENGTH + length
             if length == 0:
-                results.append(self._take(HEADER_LENGTH))
+                results.append(Frame(direction, self._buffer[3], b"", is_bare_ack=True))
+                del self._buffer[:HEADER_LENGTH]
                 continue
             if len(self._buffer) < frame_end:
                 break
@@ -151,4 +157,6 @@ def format_hex(data: bytes) -> str:
 
 def describe(frame: Frame) -> str:
     arrow = "->" if frame.direction is Direction.TO_DEVICE else "<-"
+    if frame.is_bare_ack:
+        return f"{arrow} seq={frame.sequence:3d} ack"
     return f"{arrow} seq={frame.sequence:3d} len={len(frame.payload):3d}  {format_hex(frame.payload)}"
