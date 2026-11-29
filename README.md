@@ -11,6 +11,8 @@ on the amplifier's own display.
 
 ![Out 1 page of the tool](docs/screenshot.png)
 
+![Device page of the tool](docs/screenshot-device.png)
+
 ## Run
 
 ```bash
