@@ -67,7 +67,9 @@ class SerialLink:
         self._reader.start()
 
     def write(self, frame: Frame) -> None:
-        data = frame.encode()
+        self.write_bytes(frame.encode())
+
+    def write_bytes(self, data: bytes) -> None:
         with self._write_lock:
             try:
                 self._port.write(data)

@@ -12,6 +12,10 @@ sender 0x00743850 and receive dispatcher 0x00744060):
    amplifier for eight seconds, consider the connection lost.
 7. To disconnect send ``F1 7F`` and ``F0 7F 00 26 00``.
 
+The amplifier marks most frames ``FD 32 E2`` but some ``AD 21 56`` (its ``EC``
+announcement, as seen on hardware); both are accepted, and the latter are
+acknowledged when they carry a sequence number.
+
 Commands the original sends through its session sender end with a "device
 number" byte (1 for the first amplifier found); parameter commands do not.
 What several of these commands mean to the amplifier is not known; the
@@ -244,7 +248,7 @@ class AmplifierSession:
             self._ack_received.clear()
             self._awaited_sequence = sequence if item.expect_ack else None
             self._link.write(frame)
-            self._on_event(Event(EventKind.SENT, protocol.describe(frame)))
+            self._on_event(Event(EventKind.SENT, protocol.describe(frame, incoming=False)))
             timeout = ack_timeout_s(item.payload) * ACK_TIMEOUT_SCALE
             if not item.expect_ack or self._ack_received.wait(timeout):
                 self._awaited_sequence = None
@@ -273,17 +277,27 @@ class AmplifierSession:
         if isinstance(item, bytes):
             self._on_event(Event(EventKind.UNPARSED, protocol.format_hex(item)))
             return
-        self._on_event(Event(EventKind.RECEIVED, protocol.describe(item)))
-        if item.direction is not Direction.FROM_DEVICE:
-            return
-        if item.sequence == self._awaited_sequence:
-            self._ack_received.set()
+        self._on_event(Event(EventKind.RECEIVED, protocol.describe(item, incoming=True)))
+        if item.direction is Direction.FROM_DEVICE:
+            if item.sequence == self._awaited_sequence:
+                self._ack_received.set()
+        elif item.sequence:
+            self._acknowledge(item)
         if item.payload[:DEVICE_ID_LENGTH] == self._device_id and \
                 item.payload[DEVICE_ID_LENGTH + 1 : DEVICE_ID_LENGTH + 2] != _HEARTBEAT:
             self._last_heard = time.monotonic()  # heartbeat replies do not count, as in the original
         if len(item.payload) > DEVICE_ID_LENGTH:
             sender = item.payload[:DEVICE_ID_LENGTH]
             self._handle_reply(sender, item.payload[DEVICE_ID_LENGTH], item.payload[DEVICE_ID_LENGTH + 1 :])
+
+    def _acknowledge(self, frame: Frame) -> None:
+        """Confirm a numbered host-style frame from the amplifier, as the original does."""
+        try:
+            self._link.write_bytes(protocol.acknowledgement_for(frame))
+        except OSError as error:
+            self._on_event(Event(EventKind.PORT_ERROR, str(error)))
+            return
+        self._on_event(Event(EventKind.SENT, f"-> seq={frame.sequence:3d} ack"))
 
     def _handle_reply(self, sender: bytes, command: int, data: bytes) -> None:
         if command == _REPLY_ANNOUNCE:
