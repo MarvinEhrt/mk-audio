@@ -1,7 +1,8 @@
 import unittest
 
 from mk_audio.protocol import (
-    QUERY_PAYLOAD, SCAN_PAYLOAD, Direction, Frame, FrameDecoder, SequenceCounter, parse_hex,
+    QUERY_PAYLOAD, SCAN_PAYLOAD, Direction, Frame, FrameDecoder, SequenceCounter, acknowledgement_for,
+    describe, parse_hex,
 )
 
 
@@ -36,6 +37,22 @@ class DecoderTest(unittest.TestCase):
         decoder = FrameDecoder()
         items = decoder.feed(bytes(data)) + [decoder.flush()]
         self.assertEqual(b"".join(items), bytes(data))
+
+    def test_bare_acknowledgement(self):
+        decoder = FrameDecoder()
+        self.assertEqual(decoder.feed(bytes.fromhex("fd32e2070000")),
+                         [Frame(Direction.FROM_DEVICE, 7, b"", is_bare_ack=True)])
+
+    def test_frames_captured_from_a_real_amplifier(self):
+        device_id = bytes.fromhex("6c2a0c0000401650 1ca76505")
+        scan_reply = Frame(Direction.FROM_DEVICE, 0, device_id)
+        announcement = Frame(Direction.TO_DEVICE, 0, device_id + b"\xec")
+        decoder = FrameDecoder()
+        self.assertEqual(decoder.feed(scan_reply.encode() + announcement.encode()), [scan_reply, announcement])
+        self.assertEqual(describe(announcement, incoming=True),
+                         "<- seq=  0 len= 13  6C 2A 0C 00 00 40 16 50 1C A7 65 05 EC  [AD 21 56]")
+        numbered = Frame(Direction.TO_DEVICE, 5, device_id + b"\xec")
+        self.assertEqual(acknowledgement_for(numbered).hex(), "fd32e205000e" + device_id.hex() + "0000")
 
     def test_parse_hex_accepts_common_notations(self):
         self.assertEqual(parse_hex("0xFF, ec 01"), b"\xff\xec\x01")

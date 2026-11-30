@@ -23,6 +23,8 @@ class FakeAmplifier(threading.Thread):
         self._acknowledge = acknowledge
         self.received: list[Frame] = []
         self.replies: dict[bytes, bytes] = {}  # extra reactions: command -> reply data
+        self.raw_reply_to: dict[bytes, bytes] = {}  # command -> bytes to write as they are
+        self.raw_received = b""
 
     def run(self) -> None:
         decoder = FrameDecoder()
@@ -31,13 +33,18 @@ class FakeAmplifier(threading.Thread):
                 data = os.read(self._fd, 4096)
             except OSError:
                 return
+            self.raw_received += data
             for frame in decoder.feed(data):
-                self.received.append(frame)
-                self._react(frame)
+                if isinstance(frame, Frame) and frame.direction is Direction.TO_DEVICE:
+                    self.received.append(frame)
+                    self._react(frame)
 
     def _react(self, frame: Frame) -> None:
+        if frame.payload == b"\xff" * 12:
+            self._reply(0, b"")  # as seen on hardware: the bare device ID
         if frame.payload == b"\xff\xec":
-            self._reply(0, b"\xec\x01")
+            # As seen on hardware: the announcement carries the host marker AD 21 56.
+            os.write(self._fd, Frame(Direction.TO_DEVICE, 0, DEVICE_ID + b"\xec").encode())
         if frame.sequence and self._acknowledge:
             os.write(self._fd, Frame(Direction.FROM_DEVICE, frame.sequence, b"", is_bare_ack=True).encode())
         command = frame.payload[len(DEVICE_ID):]
@@ -49,6 +56,8 @@ class FakeAmplifier(threading.Thread):
             self._reply(0, b"\xf1\xf3\x7f")
         elif command in self.replies:
             self._reply(0, self.replies[command])
+        elif command in self.raw_reply_to:
+            os.write(self._fd, self.raw_reply_to[command])
         elif command == b"\xff\xfb\x01":
             self._reply(0, b"\xfb\x01\x00" + dump_builder.DEVICE_NAME.encode())
 
@@ -143,6 +152,19 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(sent[:5], ["broadcast:" + "ff" * 12, "broadcast:ffec", "f17f01", "f17f01", "f17f01"])
         self.assertNotIn("f50001", sent)
         self.assertIn("dropped 3 queued command(s)", next(e.text for e in self.events if e.kind is EventKind.INFO))
+
+    def test_numbered_host_style_frame_from_the_amplifier_is_acknowledged(self):
+        amplifier, link = self._start()
+        mute = commands.mute(CHANNELS[0], True)
+        try:
+            link.scan()
+            self._wait_for(EventKind.SETTINGS)
+            amplifier.raw_reply_to[mute] = Frame(Direction.TO_DEVICE, 9, DEVICE_ID + b"\x02\x00\x00\x7f").encode()
+            link.send_commands([mute])
+            time.sleep(0.4)
+        finally:
+            link.close()
+        self.assertIn(bytes.fromhex("fd32e209000e") + DEVICE_ID + b"\x00\x00", amplifier.raw_received)
 
     def test_heartbeat_is_sent_while_idle(self):
         session.HEARTBEAT_IDLE_S = 0.2

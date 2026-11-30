@@ -5,9 +5,11 @@ The protocol was recovered from the Windows binary by static analysis and
 re-derived a second time independently; the code was then reviewed against
 those findings.
 
-**Nothing here has been tested against a real amplifier.** Try it first with
-the speakers disconnected or the amplifier turned down, and compare the result
-on the amplifier's own display.
+**Hardware status:** on a real KA-1800 the scan and the amplifier's
+announcement have been observed and match the protocol notes below. Everything
+after that (connect, reading settings, every command) is still untested. Try
+it first with the speakers disconnected or the amplifier turned down, and
+compare the result on the amplifier's own display.
 
 ![Out 1 page of the tool](docs/screenshot.png)
 
@@ -97,6 +99,11 @@ FD 32 E2 | seq | len_hi len_lo | payload | checksum      amplifier -> host
 FD 32 E2 | seq | 00 00                                   bare acknowledgement
 ```
 
+The amplifier sends some frames with the host marker `AD 21 56` (observed: its
+`EC` announcement). Such a frame with a sequence number is acknowledged with
+`FD 32 E2 seq 00 0E <device id> 00 00`, as the original does. The Traffic page
+tags these frames `[AD 21 56]`.
+
 `seq` is 0, or a counter 1-201 when an acknowledgement is expected; `len` is
 the payload length + 1; `checksum` is the low byte of the sum of the payload.
 An unacknowledged frame is sent up to three times (waiting 0.3-1 s each),
@@ -129,7 +136,7 @@ Session (`n` = device number, 1 for the first amplifier found):
 
 | Step | Sent | Amplifier |
 | --- | --- | --- |
-| Scan | `FF` x 12, 500 ms, `FF EC` (no device ID) | `ID EC` |
+| Scan | `FF` x 12, 500 ms, `FF EC` (no device ID) | `ID` after the first, `ID EC` after the second |
 | Discovery | `F1 7F n`, `F5 00 n`, `FF FB n` | name: `FB d x name` |
 | Connect | `ED` | `F1 ED 7F` |
 | Read settings | `FF F2 00 n` | `F2 00` + settings block |

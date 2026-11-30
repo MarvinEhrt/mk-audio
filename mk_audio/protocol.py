@@ -17,6 +17,11 @@ the program reads the sender's 12-byte device ID at offset 6 and the command
 byte at offset 18, i.e. the payload is ``device_id + command + data``.
 A reply with length 0 (``FD 32 E2 seq 00 00``) is a bare acknowledgement and
 has neither payload nor checksum.
+
+The amplifier also sends frames with the host marker ``AD 21 56`` (seen on
+hardware: its answer to the device query). When such a frame carries a
+sequence number, the original program acknowledges it with
+``FD 32 E2 seq 00 0E <device id> 00 00``.
 """
 
 from __future__ import annotations
@@ -155,8 +160,22 @@ def format_hex(data: bytes) -> str:
     return data.hex(" ").upper()
 
 
-def describe(frame: Frame) -> str:
-    arrow = "->" if frame.direction is Direction.TO_DEVICE else "<-"
+def acknowledgement_for(frame: Frame) -> bytes:
+    """What the original answers to an ``AD 21 56`` frame from the amplifier.
+
+    The two trailing bytes are literal zeros in the original, not a checksum,
+    so this is returned as raw bytes rather than as a ``Frame``.
+    """
+    device_id = frame.payload[:DEVICE_ID_LENGTH]
+    length = (len(device_id) + 2).to_bytes(2, "big")
+    return Direction.FROM_DEVICE.value + bytes([frame.sequence]) + length + device_id + bytes(2)
+
+
+def describe(frame: Frame, incoming: bool) -> str:
+    """One log line; the arrow shows who sent the frame, whatever marker it carries."""
+    arrow = "<-" if incoming else "->"
+    expected = Direction.FROM_DEVICE if incoming else Direction.TO_DEVICE
+    marker = "" if frame.direction is expected else f"  [{format_hex(frame.direction.value)}]"
     if frame.is_bare_ack:
-        return f"{arrow} seq={frame.sequence:3d} ack"
-    return f"{arrow} seq={frame.sequence:3d} len={len(frame.payload):3d}  {format_hex(frame.payload)}"
+        return f"{arrow} seq={frame.sequence:3d} ack{marker}"
+    return f"{arrow} seq={frame.sequence:3d} len={len(frame.payload):3d}  {format_hex(frame.payload)}{marker}"
