@@ -38,9 +38,10 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
    the page. Nothing is transmitted while you edit.
    **Show graph...** in the Parametric EQ box opens a window with the
    frequency response these settings produce (EQ bands and crossover). It
-   follows the values on the page, is display only and sends nothing. The
-   curve is calculated with standard filter formulas; the amplifier's own
-   formulas are not known.
+   follows the values on the page, is display only and sends nothing. Point
+   at a band dot or a crossover line to read its values. The EQ bands are
+   calculated with the formulas the original program uses for its own curve;
+   the crossover is a generic textbook model.
 3. The **Device** page renames the amplifier, switches the input-to-output
    routing, recalls and stores the eight presets, resets to factory settings
    and saves or loads all settings as a file.
