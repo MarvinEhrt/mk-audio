@@ -24,7 +24,8 @@ _OUTPUT_BLOCKS_START = 2 * _INPUT_BLOCK_LENGTH
 _PRESET_NUMBER_OFFSET = 0x13C
 _DEVICE_NAME_OFFSET = 0x143
 _PRESET_NAMES_OFFSET = 0x154
-_FILE_FORMAT = "mk-audio-settings/1"
+_FILE_FORMAT = "mk-audio-settings/2"
+_OLDER_FILE_FORMATS = ("mk-audio-settings/1",)
 
 
 @dataclass
@@ -39,6 +40,7 @@ class PeqBand:
     frequency_hz: int = 1000
     gain_db: float = 0.0
     q: float = commands.DEFAULT_PEQ_Q
+    bypassed: bool = False  # not reported by the amplifier; False after reading its settings
 
 
 @dataclass
@@ -81,6 +83,7 @@ class ChannelSettings:
     bands: list[PeqBand] = field(default_factory=list)
     # Inputs only:
     gate: NoiseGate | None = None
+    sine_source: bool | None = None  # built-in sine generator instead of the analogue input
     # Outputs only:
     compressor: Compressor | None = None
     fir: Fir | None = None
@@ -104,7 +107,8 @@ def default_channel_settings(channel: commands.Channel) -> ChannelSettings:
             compressor=Compressor(), fir=Fir(), fed_by_inputs=[False, False],
         )
     frequencies = commands.DEFAULT_INPUT_PEQ_FREQUENCIES_HZ
-    return ChannelSettings(bands=[PeqBand(frequency_hz=hz) for hz in frequencies], gate=NoiseGate())
+    return ChannelSettings(bands=[PeqBand(frequency_hz=hz) for hz in frequencies], gate=NoiseGate(),
+                           sine_source=False)
 
 
 def default_device_settings() -> DeviceSettings:
@@ -187,6 +191,7 @@ def _parse_input(block: bytes) -> ChannelSettings:
     settings.delay_ms = reader.u8() / TENTHS
     reader.u8()  # "delay switch": meaning unknown
     settings.inverted = reader.u8() == commands.POLARITY_INVERTED
+    settings.sine_source = reader.u8() == commands.SOURCE_SINE
     return settings
 
 
@@ -238,13 +243,28 @@ def load_file(path: str) -> DeviceSettings:
     try:
         with open(path, encoding="utf-8") as file:
             document = json.load(file)
-        if not isinstance(document, dict) or document.get("format") != _FILE_FORMAT:
+        if not isinstance(document, dict) or document.get("format") not in (_FILE_FORMAT, *_OLDER_FILE_FORMATS):
             raise ValueError("Not a settings file written by this tool")
+        if document["format"] in _OLDER_FILE_FORMATS:
+            _add_fields_of_format_2(document.get("settings"))
         settings = _from_plain(DeviceSettings, document.get("settings"), "settings")
     except (RecursionError, UnicodeDecodeError) as error:
         raise ValueError(f"Settings file is damaged: {error}") from error
     _check_structure(settings)
     return settings
+
+
+def _add_fields_of_format_2(plain: Any) -> None:
+    """Format 1 had no per-band bypass and no signal source; add their neutral values."""
+    channels = plain.get("channels") if isinstance(plain, dict) else None
+    for channel in channels if isinstance(channels, list) else []:
+        if not isinstance(channel, dict):
+            continue
+        channel.setdefault("sine_source", False if channel.get("gate") is not None else None)
+        bands = channel.get("bands")
+        for band in bands if isinstance(bands, list) else []:
+            if isinstance(band, dict):
+                band.setdefault("bypassed", False)
 
 
 def _from_plain(kind: Any, value: Any, where: str) -> Any:
@@ -284,6 +304,7 @@ def _check_structure(settings: DeviceSettings) -> None:
         complete = (
             len(values.bands) == channel.peq_band_count
             and (values.gate is None) == channel.is_output
+            and (values.sine_source is None) == channel.is_output
             and all((part is not None) == channel.is_output for part in output_parts)
             and (values.fed_by_inputs is None or len(values.fed_by_inputs) == len(commands.INPUTS))
         )

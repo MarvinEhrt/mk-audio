@@ -92,6 +92,12 @@ TENTHS = 10  # delay, Q and gains travel in tenths
 MUTED = 0x7F
 POLARITY_INVERTED = 0  # the original labels 0 as 180 degrees and 1 as 0 degrees
 FIR_BYPASS_BIT = 0x80
+SOURCE_ANALOG = 0
+SOURCE_SINE = 1
+SINE_LEVEL_DB = -50.0
+SPEED_OF_SOUND_AT_0_C = 331.3  # m/s; rises by about 0.606 m/s per kelvin
+SPEED_OF_SOUND_PER_KELVIN = 0.606
+METRES_PER_FOOT = 0.3048
 
 # --- command bytes ------------------------------------------------------------
 
@@ -103,6 +109,7 @@ _GATE = 0x06
 _DELAY = 0x07
 _POLARITY = 0x08
 _FIR_BYPASS = 0x0D
+_SOURCE = 0xD4
 _MATRIX = 0x21
 _PRESET_NAME = 0xDA
 _PRESET = 0xF3
@@ -118,6 +125,7 @@ class EqCommand(IntEnum):
     HIGH_PASS_FREQUENCY = 0x04
     LOW_PASS_FREQUENCY = 0x05
     BAND = 0x06
+    BAND_BYPASS = 0x08
 
 
 class CompressorCommand(IntEnum):
@@ -264,6 +272,11 @@ def delay(channel: Channel, milliseconds: float) -> bytes:
     return bytes([_DELAY]) + channel.address + value
 
 
+def delay_ms_for_distance(metres: float, celsius: float = 20.0) -> float:
+    """Time sound needs to travel a distance in air of the given temperature."""
+    return metres / (SPEED_OF_SOUND_AT_0_C + SPEED_OF_SOUND_PER_KELVIN * celsius) * 1000
+
+
 # --- crossover and parametric EQ ----------------------------------------------
 
 
@@ -295,6 +308,12 @@ def peq_band(channel: Channel, band: int, kind: PeqType, hz: float, gain_db: flo
     gain_raw = round((_clamp(gain_db, PEQ_GAIN_DB_RANGE) + PEQ_GAIN_OFFSET_DB) * TENTHS)
     q_raw = round(_clamp(q, PEQ_Q_RANGE) * TENTHS)
     return _eq(EqCommand.BAND, channel, bytes([band, kind, gain_raw, q_raw]) + _frequency(hz))
+
+
+def peq_band_bypass(channel: Channel, band: int, bypassed: bool) -> bytes:
+    """Switch one band off. The amplifier does not report this switch when read."""
+    _check_band(channel, band)
+    return _eq(EqCommand.BAND_BYPASS, channel, bytes([band, bypassed]))
 
 
 def _check_band(channel: Channel, band: int) -> None:
@@ -334,6 +353,21 @@ def noise_gate(channel: Channel, enabled: bool, threshold_db: float,
         _dynamics(_GATE, GateCommand.RELEASE, channel, release_ms, TIME_MS_RANGE),
         _dynamics(_GATE, GateCommand.ENABLE, channel, enabled, (0, 1)),
     ]
+
+
+# --- signal source ------------------------------------------------------------
+
+
+def signal_source(channel: Channel, sine: bool) -> list[bytes]:
+    """Feed an input from its socket or from the amplifier's sine generator.
+
+    Like the original, switching to the generator also sets the input's level
+    to -50 dB, after the switch.
+    """
+    if channel.is_output:
+        raise ValueError("Only inputs have a signal source")
+    switch = bytes([_SOURCE]) + channel.address + bytes([SOURCE_SINE if sine else SOURCE_ANALOG])
+    return [switch, level(channel, SINE_LEVEL_DB)] if sine else [switch]
 
 
 # --- routing ------------------------------------------------------------------
