@@ -13,6 +13,7 @@ from collections.abc import Callable
 from tkinter import messagebox, ttk
 
 from . import commands
+from .eq_graph import EqGraphWindow
 from .commands import Channel, CrossoverType, FirMode, FirWindow, PeqType
 from .settings import ChannelSettings, Compressor, Crossover, Fir, NoiseGate, PeqBand
 from .widgets import ChoiceField, NumberChoiceField, NumberField, Toggle, grid_row
@@ -327,6 +328,9 @@ class ChannelPage(ttk.Frame):
         peq = _PeqSection(self, channel, self._send_button)
         peq.box.pack(side="left", fill="both", expand=True, padx=(8, 0), anchor="n")
         self._sections.append(peq)
+        ttk.Button(peq.box, text="Show graph...", command=self._show_graph).grid(
+            row=0, column=1, columnspan=3, sticky="w", padx=3)
+        self._graph: EqGraphWindow | None = None
 
     def show(self, settings: ChannelSettings) -> None:
         for section in self._sections:
@@ -341,6 +345,12 @@ class ChannelPage(ttk.Frame):
         except ValueError as error:
             raise ValueError(f"{self.channel.name}: {error}") from None
         return settings
+
+    def _show_graph(self) -> None:
+        """Open the response graph for this channel, or bring it to the front."""
+        if self._graph is None or not self._graph.winfo_exists():
+            self._graph = EqGraphWindow(self, self.channel.name, self.collect)
+        self._graph.lift()
 
     def _send_button(self, parent: tk.Misc, build: Builder) -> ttk.Button:
         return ttk.Button(parent, text="Send", width=6, command=lambda: self._transmit(build))

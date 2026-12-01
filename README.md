@@ -15,6 +15,8 @@ compare the result on the amplifier's own display.
 
 ![Device page of the tool](docs/screenshot-device.png)
 
+![EQ response graph](docs/screenshot-eq-graph.png)
+
 ## Run
 
 ```bash
@@ -34,6 +36,11 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 2. On a channel page (In A, In B, Out 1, Out 2) change values and press the
    **Send** button of that row, or **Send whole page...** for every row of
    the page. Nothing is transmitted while you edit.
+   **Show graph...** in the Parametric EQ box opens a window with the
+   frequency response these settings produce (EQ bands and crossover). It
+   follows the values on the page, is display only and sends nothing. The
+   curve is calculated with standard filter formulas; the amplifier's own
+   formulas are not known.
 3. The **Device** page renames the amplifier, switches the input-to-output
    routing, recalls and stores the eight presets, resets to factory settings
    and saves or loads all settings as a file.
@@ -151,5 +158,6 @@ records, then the active preset, device name and preset names; see
 
 Code layout: `protocol.py` (framing), `commands.py` (encodings),
 `settings.py` (settings model, block decoder, files), `transport.py` (serial
-port), `session.py` (connect sequence, acknowledgements), `gui.py`,
-`channel_page.py`, `device_page.py`, `widgets.py` (user interface).
+port), `session.py` (connect sequence, acknowledgements), `response.py` (response
+model for the graph), `gui.py`, `channel_page.py`, `device_page.py`,
+`eq_graph.py`, `widgets.py` (user interface).
