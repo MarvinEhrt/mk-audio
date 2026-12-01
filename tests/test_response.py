@@ -19,11 +19,25 @@ class BandTest(unittest.TestCase):
 
     def test_shelves_lift_one_side_only(self):
         low, high = PeqBand(PeqType.LOW_SHELF, 200, 6.0, 0.7), PeqBand(PeqType.HIGH_SHELF, 5000, -6.0, 0.7)
-        self.assertAlmostEqual(response.band_db(low, 20), 6.0, delta=0.2)
-        self.assertAlmostEqual(response.band_db(low, 200), 3.0, delta=0.2)
+        self.assertAlmostEqual(response.band_db(low, 20), 6.0, delta=0.1)
+        self.assertAlmostEqual(response.band_db(low, 200), 3.0, places=3)  # half the gain at the corner
         self.assertAlmostEqual(response.band_db(low, 10000), 0.0, delta=0.1)
-        self.assertAlmostEqual(response.band_db(high, 20000), -6.0, delta=0.2)
+        self.assertAlmostEqual(response.band_db(high, 20000), -6.0, delta=0.1)
+        self.assertAlmostEqual(response.band_db(high, 5000), -3.0, places=3)
         self.assertAlmostEqual(response.band_db(high, 100), 0.0, delta=0.1)
+
+    def test_bands_are_symmetric_on_a_log_axis_up_to_the_top_of_the_range(self):
+        """The original's analogue formulas do not squeeze high bands towards a sample rate."""
+        band = PeqBand(PeqType.PEQ, 16000, 6.0, 3.0)
+        self.assertAlmostEqual(response.band_db(band, 8000), response.band_db(band, 32000), places=6)
+        low, high = PeqBand(PeqType.LOW_SHELF, 1000, 6.0, 0.7), PeqBand(PeqType.HIGH_SHELF, 1000, 6.0, 0.7)
+        for hz in (100, 700, 3000):
+            self.assertAlmostEqual(response.band_db(low, hz), response.band_db(high, 1000 * 1000 / hz), places=6)
+
+    def test_matches_values_computed_from_the_original_formulas(self):
+        # Peaking: |1 - x^2 + j x A/Q| / |1 - x^2 + j x/(A Q)| with x = 2, A = 10^(6/40), Q = 3
+        self.assertAlmostEqual(response.band_db(PeqBand(PeqType.PEQ, 1000, 6.0, 3.0), 2000), 0.3019, places=3)
+        self.assertAlmostEqual(response.band_db(PeqBand(PeqType.PEQ, 1000, -12.0, 4.0), 1100), -7.3803, places=3)
 
     def test_flat_and_unknown_bands_contribute_nothing(self):
         self.assertEqual(response.band_db(PeqBand(PeqType.PEQ, 1000, 0.0, 3.0), 1000), 0.0)

@@ -1,14 +1,17 @@
 """Frequency response implied by a channel's EQ and crossover settings.
 
-This is a *model* for display: the parametric bands use the widely used
-"Audio EQ Cookbook" biquad formulas at 48 kHz, the crossovers their textbook
-analogue magnitudes. The formulas inside the amplifier are not known, so the
-curve shows what such settings normally do, not a measurement.
+The parametric bands use the formulas with which the original program draws
+its EQ curve (MK-Audio.exe, 0x007CE690 peaking, 0x007CFF20 low shelf,
+0x007D1930 high shelf): analogue second-order responses, independent of any
+sample rate. Whether the amplifier's DSP follows them exactly is an assumption.
+
+The crossovers use textbook magnitudes. The original draws them from a table
+of stage values (0x007CC390) whose relation to the filter types could not be
+established, so that part is a generic model.
 """
 
 from __future__ import annotations
 
-import cmath
 import functools
 import math
 from collections.abc import Callable
@@ -16,7 +19,6 @@ from collections.abc import Callable
 from .commands import CrossoverType, PeqType
 from .settings import ChannelSettings, Crossover, PeqBand
 
-SAMPLE_RATE_HZ = 48000
 _DB_PER_ORDER = 6  # a filter of order n falls at 6n dB per octave
 _HALF_POWER = 1 / math.sqrt(2)
 
@@ -41,36 +43,36 @@ def is_known(band: PeqBand) -> bool:
 
 def band_db(band: PeqBand, hz: float) -> float:
     """Gain of one parametric band; 0 for filter types this tool does not know."""
-    if not is_known(band) or band.gain_db == 0:
+    if not is_known(band):
         return 0.0
-    numerator, denominator = _biquad(PeqType(band.kind), band.frequency_hz, band.gain_db, band.q)
-    z = cmath.exp(-2j * math.pi * hz / SAMPLE_RATE_HZ)
-    response = _polynomial(numerator, z) / _polynomial(denominator, z)
-    return 20 * math.log10(max(abs(response), 1e-12))
+    amplitude = 10 ** (band.gain_db / 40)
+    ratio = hz / band.frequency_hz
+    if band.kind == PeqType.PEQ:
+        return _decibels(_peaking(ratio, band.q, amplitude))
+    if band.kind == PeqType.HIGH_SHELF:
+        ratio = 1 / ratio  # the high shelf is the low shelf mirrored on the frequency axis
+    return _decibels(_low_shelf(ratio, band.q, amplitude))
 
 
-def _polynomial(coefficients: tuple[float, float, float], z: complex) -> complex:
-    b0, b1, b2 = coefficients
-    return b0 + b1 * z + b2 * z * z
+def _peaking(ratio: float, q: float, amplitude: float) -> complex:
+    """(1 - x^2 + j x A/Q) / (1 - x^2 + j x/(A Q))"""
+    middle = 1 - ratio * ratio
+    return complex(middle, ratio * amplitude / q) / complex(middle, ratio / (amplitude * q))
 
 
-def _biquad(kind: PeqType, hz: float, gain_db: float, q: float):
-    """Audio EQ Cookbook coefficients (numerator, denominator)."""
-    amplitude = 10 ** (gain_db / 40)
-    omega = 2 * math.pi * min(hz, SAMPLE_RATE_HZ * 0.499) / SAMPLE_RATE_HZ
-    cosine, alpha = math.cos(omega), math.sin(omega) / (2 * q)
-    if kind is PeqType.PEQ:
-        return ((1 + alpha * amplitude, -2 * cosine, 1 - alpha * amplitude),
-                (1 + alpha / amplitude, -2 * cosine, 1 - alpha / amplitude))
-    root = 2 * math.sqrt(amplitude) * alpha
-    plus, minus = amplitude + 1, amplitude - 1
-    if kind is PeqType.LOW_SHELF:
-        return ((amplitude * (plus - minus * cosine + root), 2 * amplitude * (minus - plus * cosine),
-                 amplitude * (plus - minus * cosine - root)),
-                (plus + minus * cosine + root, -2 * (minus + plus * cosine), plus + minus * cosine - root))
-    return ((amplitude * (plus + minus * cosine + root), -2 * amplitude * (minus + plus * cosine),
-             amplitude * (plus + minus * cosine - root)),
-            (plus - minus * cosine + root, 2 * (minus - plus * cosine), plus - minus * cosine - root))
+def _low_shelf(ratio: float, q: float, amplitude: float) -> complex:
+    """The original's shelf response, term for term (gain A^2 far below the corner, 1 far above)."""
+    squared = ratio * ratio
+    inner = 1 - squared * amplitude
+    damping = (ratio / q) ** 2 * amplitude
+    scale = amplitude / (inner * inner + damping)
+    real = (damping + (amplitude - squared) * inner) * scale
+    imaginary = ratio * math.sqrt(amplitude) * (inner - amplitude + squared) / q * scale
+    return complex(real, imaginary)
+
+
+def _decibels(value: complex | float) -> float:
+    return 20 * math.log10(max(abs(value), 1e-12))
 
 
 # --- crossovers ---------------------------------------------------------------
@@ -85,7 +87,7 @@ def crossover_db(crossover: Crossover, hz: float, high_pass: bool) -> float:
     if high_pass:
         ratio = 1 / ratio  # a high pass is the low pass mirrored on the frequency axis
     gain = _low_pass(family, int(slope) // _DB_PER_ORDER)(ratio)
-    return 20 * math.log10(max(gain, 1e-12))
+    return _decibels(gain)
 
 
 def _butterworth(order: int) -> Magnitude:
