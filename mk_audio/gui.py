@@ -8,7 +8,7 @@ from collections.abc import Callable
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
-from . import protocol, settings
+from . import commands, protocol, settings
 from .channel_page import ChannelPage
 from .commands import CHANNELS
 from .device_page import PAGE_TITLE as DEVICE_PAGE_TITLE
@@ -50,7 +50,11 @@ class MainWindow(ttk.Frame):
         self._build_connection_row()
         pages = ttk.Notebook(self)
         pages.pack(fill="both", expand=True, pady=(8, 0))
-        self._channel_pages = [ChannelPage(pages, channel, self._send_commands) for channel in CHANNELS]
+        self._channel_pages = [ChannelPage(pages, channel, self._send_commands, self._amplifier_ready)
+                               for channel in CHANNELS]
+        for first, second in ((0, 1), (2, 3)):  # In A <-> In B, Out 1 <-> Out 2
+            self._channel_pages[first].set_partner(self._channel_pages[second])
+            self._channel_pages[second].set_partner(self._channel_pages[first])
         for page in self._channel_pages:
             pages.add(page, text=page.channel.name)
         self._device_page = DevicePage(pages, DeviceActions(
@@ -88,6 +92,8 @@ class MainWindow(ttk.Frame):
         self._connect_button.pack(side="left", padx=(6, 0))
         self._scan_button = ttk.Button(row, text="Scan", command=self._scan)
         self._scan_button.pack(side="left", padx=(6, 0))
+        self._mute_all_button = ttk.Button(row, text="MUTE ALL", command=self._mute_all)
+        self._mute_all_button.pack(side="left", padx=(18, 0))
 
     def _build_traffic_page(self, parent: tk.Misc) -> ttk.Frame:
         page = ttk.Frame(parent, padding=8)
@@ -164,7 +170,7 @@ class MainWindow(ttk.Frame):
         self._connect_button.config(text="Disconnect" if connected else "Connect")
         self._port_box.config(state="disabled" if connected else "readonly")
         self._refresh_button.config(state="disabled" if connected else "normal")
-        for widget in (self._scan_button, self._send_button):
+        for widget in (self._scan_button, self._send_button, self._mute_all_button):
             widget.config(state="normal" if connected else "disabled")
 
     # --- sending ------------------------------------------------------------------
@@ -175,6 +181,16 @@ class MainWindow(ttk.Frame):
 
     def _send_commands(self, bodies: list[bytes]) -> None:
         self._with_amplifier(lambda session: session.send_commands(bodies))
+
+    def _amplifier_ready(self) -> bool:
+        return self._session is not None and self._session.device_id is not None
+
+    def _mute_all(self) -> None:
+        """Panic button: mute every channel, inputs and outputs, right away."""
+        if self._amplifier_ready():
+            for page in self._channel_pages:
+                page.set_muted(True)
+        self._send_commands([commands.mute(channel, True) for channel in CHANNELS])
 
     def _with_amplifier(self, action: Callable[[AmplifierSession], None]) -> None:
         """Run ``action`` if an amplifier has answered; otherwise tell the user why not."""
@@ -294,6 +310,6 @@ class MainWindow(ttk.Frame):
 def run() -> None:
     root = tk.Tk()
     root.title(APP_TITLE)
-    root.minsize(1120, 800)
+    root.minsize(1240, 850)
     MainWindow(root)
     root.mainloop()

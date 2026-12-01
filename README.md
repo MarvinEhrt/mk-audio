@@ -34,14 +34,36 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
    found" and then "Controls show the amplifier's settings". **Scan** repeats
    the search.
 2. On a channel page (In A, In B, Out 1, Out 2) change values and press the
-   **Send** button of that row, or **Send whole page...** for every row of
-   the page. Nothing is transmitted while you edit.
-   **Show graph...** in the Parametric EQ box opens a window with the
-   frequency response these settings produce (EQ bands and crossover). It
-   follows the values on the page, is display only and sends nothing. Point
-   at a band dot or a crossover line to read its values. The EQ bands are
-   calculated with the formulas the original program uses for its own curve;
-   the crossover is a generic textbook model.
+   **Send** button of that row, or **Send whole page...** for every row.
+   Nothing is transmitted while you edit, unless you switch on live mode:
+   - **Live** sends a row by itself once its values have stopped changing for
+     about half a second, so half-typed numbers never reach the amplifier.
+     Switching it on sends nothing; values read from the amplifier or a file
+     are not sent back.
+   - **Link with ...** mirrors every change to the partner channel (In A and
+     In B, Out 1 and Out 2). With live mode on for both, both are sent.
+   - **Copy from ...** and **Flat EQ** change the page only.
+   - Each EQ band has a **Bypass** box with its own Send. The amplifier does
+     not report these switches, so after reading settings they show "off".
+   - **Delay** can be entered in ms, m or ft (with the air temperature).
+   - Inputs have a **Signal source** switch to the amplifier's sine
+     generator. It asks first, sets the input's volume to -50 dB as the
+     original does, and is never sent by live mode.
+   - **MUTE ALL** next to the port mutes all four channels at once.
+
+   **Show graph...** in the Parametric EQ box opens the response graph:
+   - magnitude and phase of the channel's EQ and crossover; optionally with
+     volume, polarity and delay included;
+   - on outputs, **Sum with ...** adds the other output and the sum of both,
+     which is the view for aligning a crossover (it assumes the same signal
+     goes into both outputs);
+   - drag a band dot to change frequency and gain, turn the wheel over it for
+     Q. This changes the values on the page; sending follows the page (Send
+     button or live mode). Pointing at a dot shows its values, including the
+     bandwidth in octaves.
+   - EQ bands are calculated with the formulas the original program draws
+     with; the crossover is a generic textbook model; the FIR filter is not
+     included.
 3. The **Device** page renames the amplifier, switches the input-to-output
    routing, recalls and stores the eight presets, resets to factory settings
    and saves or loads all settings as a file.
@@ -58,7 +80,8 @@ Loading one only fills the controls; nothing is sent until you press Send.
 | Volume, mute, polarity | all | -69.9 ... +10 dB in 0.1 dB steps, or off |
 | Delay | all | 0-30 ms on outputs, 0-20 ms on inputs, 0.1 ms steps |
 | High pass / low pass | all | Butterworth, Bessel, Linkwitz, 12-48 dB/oct, 20-20000 Hz |
-| Parametric EQ | 7 bands on inputs, 15 on outputs | PEQ / low shelf / high shelf, +/-12 dB, Q 0.3-15, bypass for the whole EQ |
+| Parametric EQ | 7 bands on inputs, 15 on outputs | PEQ / low shelf / high shelf, +/-12 dB, Q 0.3-15, bypass per band and for the whole EQ |
+| Signal source | inputs | analogue input or the built-in sine generator |
 | Noise gate | inputs | threshold -135 ... -30 dB, attack and release 0-255 ms |
 | Compressor | outputs | threshold -90 ... +15 dB, ratio 0-100, attack and release 0-255 ms |
 | FIR filter | outputs | type, 256-512 taps, window, corner frequencies, bypass |
@@ -71,11 +94,9 @@ Not implemented, on purpose:
 
 - **Firmware upgrade.** The original does not validate the image; a mistake
   can leave the amplifier unusable.
-- **The original's `.dr`/`.dw` files, FIR coefficient upload, channel and
-  device linking, the sine test generator.** Either the amplifier's replies
+- **The original's `.dr`/`.dw` files, FIR coefficient upload, linking inside
+  the amplifier** (the Link box mirrors on the PC only). Either the amplifier's replies
   are unknown, or one frame would write a block of unverified data.
-- **Per-band EQ bypass.** The amplifier does not report its state, so the
-  tool could not show what it would overwrite.
 - **Level meters.** The original program contains no decoder for them.
 - **UDP and USB-HID transports.** Whether the amplifier uses them as coded in
   the original could not be established.
@@ -87,6 +108,8 @@ Not implemented, on purpose:
 - Polarity is sent as the original labels it: `0` = "180 degrees", `1` =
   "0 degrees". The original's own start-up value is `0`, so check this one on
   the amplifier first.
+- Per-band bypass (`04 08`) was read from the original's encoder once and not
+  re-checked like the other commands.
 - The compressor ratio is the original's 0-100 slider value. Its drawing
   suggests 0 = no compression and 100 = limiter; what the amplifier does with
   it is not known.
@@ -128,6 +151,8 @@ command:
 | High / low pass type | `04 02` / `04 03` `io ch type` |
 | High / low pass frequency | `04 04` / `04 05` `io ch hi lo` (Hz) |
 | PEQ band | `04 06 io ch band type gain q hi lo` (gain = (dB + 12) x 10, q = Q x 10) |
+| PEQ band bypass | `04 08 io ch band 00/01` |
+| Signal source | `D4 00 ch 00/01` (analogue / sine), inputs only |
 | Compressor | `05 01..05 io ch value` (enable, threshold = dB + 90, ratio, attack, release) |
 | Noise gate | `06 01/02/03/05 io ch value` (enable, threshold = dB + 135, attack, release) |
 | Routing | `21 00 in 01 out 00/01` |

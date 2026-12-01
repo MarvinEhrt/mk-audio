@@ -26,6 +26,7 @@ class DumpTest(unittest.TestCase):
         self.assertEqual(len(channel.bands), 7)
         self.assertEqual(channel.bands[6], settings.PeqBand(kind=0, frequency_hz=700, gain_db=0.6, q=3.0))
         self.assertEqual(channel.gate, settings.NoiseGate(True, -80, 5, 100))
+        self.assertIs(channel.sine_source, False)
         self.assertIsNone(channel.compressor)
 
     def test_output_channel(self):
@@ -84,6 +85,17 @@ class SettingsFileTest(unittest.TestCase):
                 file.write(text)
             return settings.load_file(path)
 
+    def test_file_of_the_previous_format_still_loads(self):
+        import dataclasses
+        import json
+        plain = dataclasses.asdict(self.device)
+        for channel in plain["channels"]:
+            del channel["sine_source"]
+            for band in channel["bands"]:
+                del band["bypassed"]
+        loaded = self._load_text(json.dumps({"format": "mk-audio-settings/1", "settings": plain}))
+        self.assertEqual(loaded, self.device)
+
     def test_foreign_file_is_rejected(self):
         for text in ('{"hello": 1}', "[]", "not json", "[" * 100000):
             with self.assertRaises(ValueError):
@@ -92,7 +104,7 @@ class SettingsFileTest(unittest.TestCase):
     def test_damaged_files_are_rejected_before_anything_is_shown(self):
         import dataclasses
         import json
-        good = {"format": "mk-audio-settings/1", "settings": dataclasses.asdict(self.device)}
+        good = {"format": "mk-audio-settings/2", "settings": dataclasses.asdict(self.device)}
 
         def damaged(change):
             document = json.loads(json.dumps(good))

@@ -79,5 +79,40 @@ class ChannelTest(unittest.TestCase):
         self.assertAlmostEqual(response.channel_response_db(settings, 1000), -6.02, places=2)
 
 
+class PhaseAndPathTest(unittest.TestCase):
+    def test_phase_of_textbook_filters_at_the_corner(self):
+        phase = lambda kind, high: response.phase_degrees(  # noqa: E731
+            response.crossover_response(Crossover(kind, 1000), 1000, high))
+        self.assertAlmostEqual(phase(CrossoverType.BUTTERWORTH_12, False), -90, places=3)
+        self.assertAlmostEqual(phase(CrossoverType.BUTTERWORTH_12, True), 90, places=3)
+        self.assertAlmostEqual(abs(phase(CrossoverType.LINKWITZ_24, False)), 180, places=3)
+
+    def test_linkwitz_riley_crossover_sums_flat(self):
+        """The reason this alignment exists: low + high add up to constant level."""
+        kind = CrossoverType.LINKWITZ_24
+        low = ChannelSettings(low_pass=Crossover(kind, 1000))
+        high = ChannelSettings(high_pass=Crossover(kind, 1000))
+        for hz in (100, 700, 1000, 1400, 9000):
+            total = response.output_response(low, hz) + response.output_response(high, hz)
+            self.assertAlmostEqual(response.decibels(total), 0.0, places=6)
+        high.inverted = True  # wrong polarity on one driver: a deep notch at the crossover
+        total = response.output_response(low, 1000) + response.output_response(high, 1000)
+        self.assertLess(response.decibels(total), -60)
+
+    def test_level_delay_mute_and_bypassed_band_enter_the_output_response(self):
+        channel = ChannelSettings(level_db=-6.0, delay_ms=0.5, bands=[PeqBand(PeqType.PEQ, 1000, 6.0, 3.0)])
+        value = response.output_response(channel, 1000)
+        self.assertAlmostEqual(response.decibels(value), 0.0, places=6)          # -6 dB level + 6 dB band
+        self.assertAlmostEqual(abs(response.phase_degrees(value)), 180, places=6)  # 0.5 ms = half a period
+        channel.bands[0].bypassed = True
+        self.assertAlmostEqual(response.decibels(response.output_response(channel, 1000)), -6.0, places=6)
+        channel.muted = True
+        self.assertEqual(response.output_response(channel, 1000), 0)
+
+    def test_bandwidth_in_octaves(self):
+        self.assertAlmostEqual(response.bandwidth_octaves(1.414), 1.0, places=2)
+        self.assertAlmostEqual(response.bandwidth_octaves(4.318), 1 / 3, places=2)
+
+
 if __name__ == "__main__":
     unittest.main()

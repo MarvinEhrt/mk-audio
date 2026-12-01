@@ -12,6 +12,7 @@ established, so that part is a generic model.
 
 from __future__ import annotations
 
+import cmath
 import functools
 import math
 from collections.abc import Callable
@@ -21,37 +22,77 @@ from .settings import ChannelSettings, Crossover, PeqBand
 
 _DB_PER_ORDER = 6  # a filter of order n falls at 6n dB per octave
 _HALF_POWER = 1 / math.sqrt(2)
+_FLOOR = 1e-12
 
-Magnitude = Callable[[float], float]  # frequency ratio f / corner -> linear gain
+Prototype = Callable[[complex], complex]  # normalised low pass: s -> H(s), corner at |s| = 1
 
 
-def channel_response_db(settings: ChannelSettings, hz: float) -> float:
-    """Combined gain of crossover and parametric EQ at one frequency."""
-    total = crossover_db(settings.high_pass, hz, high_pass=True)
-    total += crossover_db(settings.low_pass, hz, high_pass=False)
-    if not settings.eq_bypassed:
-        total += sum(band_db(band, hz) for band in settings.bands)
-    return total
+def decibels(value: complex | float) -> float:
+    return 20 * math.log10(max(abs(value), _FLOOR))
+
+
+def phase_degrees(value: complex) -> float:
+    return math.degrees(cmath.phase(value)) if abs(value) > _FLOOR else 0.0
 
 
 def is_known(band: PeqBand) -> bool:
     return band.kind in set(PeqType)
 
 
-# --- parametric bands ---------------------------------------------------------
+def bandwidth_octaves(q: float) -> float:
+    """Width between the half-gain points of a peaking band, in octaves."""
+    return 2 / math.log(2) * math.asinh(1 / (2 * q))
 
 
-def band_db(band: PeqBand, hz: float) -> float:
-    """Gain of one parametric band; 0 for filter types this tool does not know."""
-    if not is_known(band):
-        return 0.0
+# --- whole channel --------------------------------------------------------------
+
+
+def filter_response(settings: ChannelSettings, hz: float) -> complex:
+    """Crossover and parametric EQ of a channel, without level, polarity and delay."""
+    total = crossover_response(settings.high_pass, hz, high_pass=True)
+    total *= crossover_response(settings.low_pass, hz, high_pass=False)
+    if not settings.eq_bypassed:
+        for band in settings.bands:
+            total *= band_response(band, hz)
+    return total
+
+
+def output_response(settings: ChannelSettings, hz: float) -> complex:
+    """Everything this tool knows of a channel's path: filters, level, polarity, delay.
+
+    A muted or switched-off channel contributes nothing. The FIR filter is not
+    included: how the amplifier turns its settings into a filter is not known.
+    """
+    if settings.muted or settings.level_db is None:
+        return 0j
+    gain = 10 ** (settings.level_db / 20) * (-1 if settings.inverted else 1)
+    delay = cmath.exp(-2j * math.pi * hz * settings.delay_ms / 1000)
+    return filter_response(settings, hz) * gain * delay
+
+
+def channel_response_db(settings: ChannelSettings, hz: float) -> float:
+    return decibels(filter_response(settings, hz))
+
+
+# --- parametric bands -----------------------------------------------------------
+
+
+def band_response(band: PeqBand, hz: float) -> complex:
+    """One parametric band; 1 when bypassed or of a type this tool does not know."""
+    if not is_known(band) or band.bypassed:
+        return 1 + 0j
     amplitude = 10 ** (band.gain_db / 40)
     ratio = hz / band.frequency_hz
     if band.kind == PeqType.PEQ:
-        return _decibels(_peaking(ratio, band.q, amplitude))
+        return _peaking(ratio, band.q, amplitude)
     if band.kind == PeqType.HIGH_SHELF:
-        ratio = 1 / ratio  # the high shelf is the low shelf mirrored on the frequency axis
-    return _decibels(_low_shelf(ratio, band.q, amplitude))
+        # The high shelf is the low shelf mirrored on the frequency axis (s -> 1/s).
+        return _low_shelf(1 / ratio, band.q, amplitude).conjugate()
+    return _low_shelf(ratio, band.q, amplitude)
+
+
+def band_db(band: PeqBand, hz: float) -> float:
+    return decibels(band_response(band, hz))
 
 
 def _peaking(ratio: float, q: float, amplitude: float) -> complex:
@@ -71,58 +112,64 @@ def _low_shelf(ratio: float, q: float, amplitude: float) -> complex:
     return complex(real, imaginary)
 
 
-def _decibels(value: complex | float) -> float:
-    return 20 * math.log10(max(abs(value), 1e-12))
+# --- crossovers -----------------------------------------------------------------
 
 
-# --- crossovers ---------------------------------------------------------------
+def crossover_response(crossover: Crossover, hz: float, high_pass: bool) -> complex:
+    """A high-pass or low-pass filter; 1 when bypassed or of unknown type."""
+    if crossover.kind not in set(CrossoverType) or crossover.kind == CrossoverType.BYPASS:
+        return 1 + 0j
+    family, slope = CrossoverType(crossover.kind).name.split("_")
+    s = 1j * hz / crossover.frequency_hz
+    if high_pass:
+        s = 1 / s  # a high pass is the low pass with the frequency axis mirrored
+    return _prototype(family, int(slope) // _DB_PER_ORDER)(s)
 
 
 def crossover_db(crossover: Crossover, hz: float, high_pass: bool) -> float:
-    """Gain of a high-pass or low-pass filter; 0 when bypassed or of unknown type."""
-    if crossover.kind not in set(CrossoverType) or crossover.kind == CrossoverType.BYPASS:
-        return 0.0
-    family, slope = CrossoverType(crossover.kind).name.split("_")
-    ratio = hz / crossover.frequency_hz
-    if high_pass:
-        ratio = 1 / ratio  # a high pass is the low pass mirrored on the frequency axis
-    gain = _low_pass(family, int(slope) // _DB_PER_ORDER)(ratio)
-    return _decibels(gain)
+    return decibels(crossover_response(crossover, hz, high_pass))
 
 
-def _butterworth(order: int) -> Magnitude:
-    return lambda ratio: 1 / math.sqrt(1 + ratio ** (2 * order))
+def _butterworth(order: int) -> Prototype:
+    poles = [cmath.exp(1j * math.pi * (2 * k + order - 1) / (2 * order)) for k in range(1, order + 1)]
+
+    def response(s: complex) -> complex:
+        result = 1 + 0j
+        for pole in poles:
+            result /= s - pole
+        return result * math.prod(-pole for pole in poles).real
+
+    return response
 
 
-def _linkwitz(order: int) -> Magnitude:
+def _linkwitz(order: int) -> Prototype:
     """Two Butterworth filters of half the order in series: -6 dB at the corner."""
     half = _butterworth(order // 2)
-    return lambda ratio: half(ratio) ** 2
+    return lambda s: half(s) ** 2
 
 
-def _bessel(order: int) -> Magnitude:
+def _bessel(order: int) -> Prototype:
     """Bessel low pass, scaled so that the corner is its -3 dB point."""
     coefficients = [
         math.factorial(2 * order - k) / (2 ** (order - k) * math.factorial(k) * math.factorial(order - k))
         for k in range(order + 1)
     ]
 
-    def natural(ratio: float) -> float:
-        s = 1j * ratio
-        return coefficients[0] / abs(sum(c * s ** k for k, c in enumerate(coefficients)))
+    def natural(s: complex) -> complex:
+        return coefficients[0] / sum(c * s ** k for k, c in enumerate(coefficients))
 
     low, high = 0.0, 10.0  # find where the unscaled filter reaches -3 dB
     for _ in range(60):
         middle = (low + high) / 2
-        low, high = (middle, high) if natural(middle) > _HALF_POWER else (low, middle)
-    return lambda ratio: natural(ratio * low)
+        low, high = (middle, high) if abs(natural(1j * middle)) > _HALF_POWER else (low, middle)
+    return lambda s: natural(s * low)
 
 
-_FAMILIES: dict[str, Callable[[int], Magnitude]] = {
+_FAMILIES: dict[str, Callable[[int], Prototype]] = {
     "BUTTERWORTH": _butterworth, "LINKWITZ": _linkwitz, "BESSEL": _bessel,
 }
 
 
 @functools.lru_cache(maxsize=None)
-def _low_pass(family: str, order: int) -> Magnitude:
+def _prototype(family: str, order: int) -> Prototype:
     return _FAMILIES[family](order)
