@@ -31,7 +31,8 @@ class DeviceActions:
 
 
 class DevicePage(ttk.Frame):
-    def __init__(self, parent: tk.Misc, actions: DeviceActions) -> None:
+    def __init__(self, parent: tk.Misc, actions: DeviceActions,
+                 build_connection_box: Callable[[tk.Misc], tk.Widget]) -> None:
         super().__init__(parent, padding=8)
         self._actions = actions
         self._preset_names = [""] * PRESET_COUNT
@@ -41,12 +42,15 @@ class DevicePage(ttk.Frame):
         self._store_name = tk.StringVar()
         self._routes: dict[tuple[int, int], Toggle] = {}
 
-        left = ttk.Frame(self)
+        build_connection_box(self).pack(fill="x", pady=(0, 8))
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True)
+        left = ttk.Frame(body)
         left.pack(side="left", fill="y", anchor="n")
         self._build_amplifier(left)
         self._build_routing(left)
         self._build_files(left)
-        self._build_presets(self)
+        self._build_presets(body)
         self._refresh_preset_list()
 
     # --- layout ---------------------------------------------------------------

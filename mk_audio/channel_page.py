@@ -214,31 +214,6 @@ class _GateSection(_Section):
         return commands.noise_gate(self.channel, gate.enabled, gate.threshold_db, gate.attack_ms, gate.release_ms)
 
 
-class _SourceSection(_Section):
-    title = "Signal source"
-
-    def build(self) -> None:
-        self.sine = Toggle(self.box, f"Sine generator (sets volume to {commands.SINE_LEVEL_DB:g} dB)")
-        # Deliberately not a live row: a test tone must never start by itself.
-        button = ttk.Button(self.box, text="Send", width=6, command=self._send)
-        grid_row(0, self.sine.widget, button)
-
-    def _send(self) -> None:
-        question = (f"Switch {self.channel.name} to the built-in sine generator?\n\n"
-                    "A test tone will play through every output this input feeds.")
-        if not self.sine.value() or messagebox.askokcancel(self.channel.name, question, icon="warning"):
-            self._transmit(self.commands)
-
-    def show(self, settings: ChannelSettings) -> None:
-        self.sine.set(bool(settings.sine_source))
-
-    def collect(self, settings: ChannelSettings) -> None:
-        settings.sine_source = self.sine.value()
-
-    def commands(self) -> list[bytes]:
-        return commands.signal_source(self.channel, self.sine.value())
-
-
 class _CompressorSection(_Section):
     title = "Compressor"
 
@@ -428,7 +403,7 @@ class ChannelPage(ttk.Frame):
 
         left = ttk.Frame(self)
         left.pack(side="left", fill="y", anchor="n")
-        extra = (_CompressorSection, _FirSection) if channel.is_output else (_GateSection, _SourceSection)
+        extra = (_CompressorSection, _FirSection) if channel.is_output else (_GateSection,)
         self._sections: list[_Section] = [
             kind(left, channel, self._send_button, self._transmit)
             for kind in (_LevelSection, _CrossoverSection, *extra)
@@ -499,9 +474,6 @@ class ChannelPage(ttk.Frame):
         row.frequency.set(round(frequency_hz))
         row.gain.set(round(gain_db, 1))
         row.q.set(round(q, 1))
-
-    def set_muted(self, muted: bool) -> None:
-        self._sections[0].muted.set(muted)
 
     # --- sending ------------------------------------------------------------------
 

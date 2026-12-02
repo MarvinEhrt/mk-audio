@@ -26,7 +26,6 @@ class DumpTest(unittest.TestCase):
         self.assertEqual(len(channel.bands), 7)
         self.assertEqual(channel.bands[6], settings.PeqBand(kind=0, frequency_hz=700, gain_db=0.6, q=3.0))
         self.assertEqual(channel.gate, settings.NoiseGate(True, -80, 5, 100))
-        self.assertIs(channel.sine_source, False)
         self.assertIsNone(channel.compressor)
 
     def test_output_channel(self):
@@ -90,10 +89,18 @@ class SettingsFileTest(unittest.TestCase):
         import json
         plain = dataclasses.asdict(self.device)
         for channel in plain["channels"]:
-            del channel["sine_source"]
             for band in channel["bands"]:
                 del band["bypassed"]
         loaded = self._load_text(json.dumps({"format": "mk-audio-settings/1", "settings": plain}))
+        self.assertEqual(loaded, self.device)
+
+    def test_file_with_the_removed_signal_source_field_still_loads(self):
+        import dataclasses
+        import json
+        plain = dataclasses.asdict(self.device)
+        for index, channel in enumerate(plain["channels"]):
+            channel["sine_source"] = False if index < 2 else None  # written by an earlier version
+        loaded = self._load_text(json.dumps({"format": "mk-audio-settings/2", "settings": plain}))
         self.assertEqual(loaded, self.device)
 
     def test_foreign_file_is_rejected(self):
