@@ -69,8 +69,11 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 A settings file is this tool's own JSON format, not the original's `.dr`/`.dw`.
 Loading one only fills the controls; nothing is sent until you press Send.
-**Export as CSV...** writes the same values as a table (channel, group, band,
-parameter, value, unit) for documentation or a spreadsheet. It cannot be
+**Export as CSV...** writes the same values as a table (channel, group, item,
+parameter, value, unit) for documentation or a spreadsheet. Where a field on
+screen combines a name and a number, the table keeps them apart: a crossover
+is written as family (`Linkwitz`) and slope (`24`, `dB/oct`), a preset as its
+number and its name. It cannot be
 loaded back; use the JSON file for that.
 
 ## What is implemented

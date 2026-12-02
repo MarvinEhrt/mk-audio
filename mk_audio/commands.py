@@ -160,11 +160,18 @@ class CrossoverType(IntEnum):
     LINKWITZ_48 = 21
 
     @property
+    def family(self) -> str:
+        """The filter characteristic without its slope, e.g. "Linkwitz"."""
+        return self.name.split("_")[0].capitalize()
+
+    @property
+    def slope_db_per_octave(self) -> int | None:
+        return None if self is CrossoverType.BYPASS else int(self.name.split("_")[1])
+
+    @property
     def label(self) -> str:
-        if self is CrossoverType.BYPASS:
-            return "Bypass"
-        family, slope = self.name.split("_")
-        return f"{family.capitalize()} {slope} dB"
+        slope = self.slope_db_per_octave
+        return self.family if slope is None else f"{self.family} {slope} dB"
 
 
 class PeqType(IntEnum):
