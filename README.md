@@ -28,7 +28,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 ## Use
 
-1. Pick the CH340 port and press **Connect**. The tool scans for the
+1. The tool opens on the **Device** page. Pick the CH340 port there and press
+   **Connect**. The tool scans for the
    amplifier, replays the original program's connect sequence and reads the
    amplifier's settings into all pages. The status line shows "Amplifier
    found" and then "Controls show the amplifier's settings". **Scan** repeats
@@ -46,10 +47,6 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
    - Each EQ band has a **Bypass** box with its own Send. The amplifier does
      not report these switches, so after reading settings they show "off".
    - **Delay** can be entered in ms, m or ft (with the air temperature).
-   - Inputs have a **Signal source** switch to the amplifier's sine
-     generator. It asks first, sets the input's volume to -50 dB as the
-     original does, and is never sent by live mode.
-   - **MUTE ALL** next to the port mutes all four channels at once.
 
    **Show graph...** in the Parametric EQ box opens the response graph:
    - magnitude and phase of the channel's EQ and crossover; optionally with
@@ -81,7 +78,6 @@ Loading one only fills the controls; nothing is sent until you press Send.
 | Delay | all | 0-30 ms on outputs, 0-20 ms on inputs, 0.1 ms steps |
 | High pass / low pass | all | Butterworth, Bessel, Linkwitz, 12-48 dB/oct, 20-20000 Hz |
 | Parametric EQ | 7 bands on inputs, 15 on outputs | PEQ / low shelf / high shelf, +/-12 dB, Q 0.3-15, bypass per band and for the whole EQ |
-| Signal source | inputs | analogue input or the built-in sine generator |
 | Noise gate | inputs | threshold -135 ... -30 dB, attack and release 0-255 ms |
 | Compressor | outputs | threshold -90 ... +15 dB, ratio 0-100, attack and release 0-255 ms |
 | FIR filter | outputs | type, 256-512 taps, window, corner frequencies, bypass |
@@ -95,7 +91,8 @@ Not implemented, on purpose:
 - **Firmware upgrade.** The original does not validate the image; a mistake
   can leave the amplifier unusable.
 - **The original's `.dr`/`.dw` files, FIR coefficient upload, linking inside
-  the amplifier** (the Link box mirrors on the PC only). Either the amplifier's replies
+  the amplifier** (the Link box mirrors on the PC only), **the sine test
+  generator**. Either the amplifier's replies
   are unknown, or one frame would write a block of unverified data.
 - **Level meters.** The original program contains no decoder for them.
 - **UDP and USB-HID transports.** Whether the amplifier uses them as coded in
@@ -152,7 +149,6 @@ command:
 | High / low pass frequency | `04 04` / `04 05` `io ch hi lo` (Hz) |
 | PEQ band | `04 06 io ch band type gain q hi lo` (gain = (dB + 12) x 10, q = Q x 10) |
 | PEQ band bypass | `04 08 io ch band 00/01` |
-| Signal source | `D4 00 ch 00/01` (analogue / sine), inputs only |
 | Compressor | `05 01..05 io ch value` (enable, threshold = dB + 90, ratio, attack, release) |
 | Noise gate | `06 01/02/03/05 io ch value` (enable, threshold = dB + 135, attack, release) |
 | Routing | `21 00 in 01 out 00/01` |

@@ -93,15 +93,6 @@ class PageTest(unittest.TestCase):
         self.polls()
         self.assertEqual(self.sent, [])
 
-    def test_sine_generator_is_never_sent_by_live_mode(self):
-        page = self.pages[0]
-        page._live.set(True)
-        page._sections[-2].sine.set(True) if hasattr(page._sections[-2], "sine") else self.fail("no source section")
-        self.polls(4)
-        self.assertEqual(self.sent, [])
-        page._sections[-2]._send()
-        self.assertEqual(self.sent, ["d4000001", "01000000c8"])  # source first, then -50 dB
-
     # --- link, copy, flat ------------------------------------------------------------
 
     def test_link_mirrors_changes_and_the_partner_sends_them_live(self):

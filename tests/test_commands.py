@@ -52,12 +52,8 @@ class CommandEncodingTest(unittest.TestCase):
                          ["0602000037", "0603000005", "0605000064", "0601000000"])
         self.assertEqual(commands.noise_gate(IN_A, True, 0, 0, 0)[0].hex(), "0602000069")  # max -30 dB
 
-    def test_band_bypass_and_signal_source(self):
+    def test_band_bypass(self):
         self.assertEqual(commands.peq_band_bypass(IN_A, 6, True).hex(), "040800000601")
-        self.assertEqual([b.hex() for b in commands.signal_source(IN_B, True)], ["d4000101", "01000100c8"])
-        self.assertEqual([b.hex() for b in commands.signal_source(IN_B, False)], ["d4000100"])
-        with self.assertRaises(ValueError):
-            commands.signal_source(OUT_1, True)
 
     def test_distance_to_delay(self):
         self.assertAlmostEqual(commands.delay_ms_for_distance(3.4342, 20), 10.0, places=3)

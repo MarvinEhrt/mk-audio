@@ -83,7 +83,6 @@ class ChannelSettings:
     bands: list[PeqBand] = field(default_factory=list)
     # Inputs only:
     gate: NoiseGate | None = None
-    sine_source: bool | None = None  # built-in sine generator instead of the analogue input
     # Outputs only:
     compressor: Compressor | None = None
     fir: Fir | None = None
@@ -107,8 +106,7 @@ def default_channel_settings(channel: commands.Channel) -> ChannelSettings:
             compressor=Compressor(), fir=Fir(), fed_by_inputs=[False, False],
         )
     frequencies = commands.DEFAULT_INPUT_PEQ_FREQUENCIES_HZ
-    return ChannelSettings(bands=[PeqBand(frequency_hz=hz) for hz in frequencies], gate=NoiseGate(),
-                           sine_source=False)
+    return ChannelSettings(bands=[PeqBand(frequency_hz=hz) for hz in frequencies], gate=NoiseGate())
 
 
 def default_device_settings() -> DeviceSettings:
@@ -191,7 +189,6 @@ def _parse_input(block: bytes) -> ChannelSettings:
     settings.delay_ms = reader.u8() / TENTHS
     reader.u8()  # "delay switch": meaning unknown
     settings.inverted = reader.u8() == commands.POLARITY_INVERTED
-    settings.sine_source = reader.u8() == commands.SOURCE_SINE
     return settings
 
 
@@ -255,12 +252,11 @@ def load_file(path: str) -> DeviceSettings:
 
 
 def _add_fields_of_format_2(plain: Any) -> None:
-    """Format 1 had no per-band bypass and no signal source; add their neutral values."""
+    """Format 1 had no per-band bypass; add its neutral value."""
     channels = plain.get("channels") if isinstance(plain, dict) else None
     for channel in channels if isinstance(channels, list) else []:
         if not isinstance(channel, dict):
             continue
-        channel.setdefault("sine_source", False if channel.get("gate") is not None else None)
         bands = channel.get("bands")
         for band in bands if isinstance(bands, list) else []:
             if isinstance(band, dict):
@@ -304,7 +300,6 @@ def _check_structure(settings: DeviceSettings) -> None:
         complete = (
             len(values.bands) == channel.peq_band_count
             and (values.gate is None) == channel.is_output
-            and (values.sine_source is None) == channel.is_output
             and all((part is not None) == channel.is_output for part in output_parts)
             and (values.fed_by_inputs is None or len(values.fed_by_inputs) == len(commands.INPUTS))
         )

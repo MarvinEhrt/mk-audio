@@ -8,7 +8,7 @@ from collections.abc import Callable
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
-from . import commands, protocol, settings
+from . import protocol, settings
 from .channel_page import ChannelPage
 from .commands import CHANNELS
 from .device_page import PAGE_TITLE as DEVICE_PAGE_TITLE
@@ -47,9 +47,8 @@ class MainWindow(ttk.Frame):
         self._expect_ack = tk.BooleanVar(value=False)
         self._status = tk.StringVar(value="Disconnected")
 
-        self._build_connection_row()
         pages = ttk.Notebook(self)
-        pages.pack(fill="both", expand=True, pady=(8, 0))
+        pages.pack(fill="both", expand=True)
         self._channel_pages = [ChannelPage(pages, channel, self._send_commands, self._amplifier_ready)
                                for channel in CHANNELS]
         for first, second in ((0, 1), (2, 3)):  # In A <-> In B, Out 1 <-> Out 2
@@ -67,9 +66,10 @@ class MainWindow(ttk.Frame):
             factory_reset=lambda: self._with_amplifier(lambda session: session.factory_reset()),
             save_file=self._save_settings_file,
             load_file=self._load_settings_file,
-        ))
+        ), self._build_connection_box)
         pages.add(self._device_page, text=DEVICE_PAGE_TITLE)
         pages.add(self._build_traffic_page(pages), text="Traffic")
+        pages.select(self._device_page)  # connecting comes first
         self._show_settings(settings.default_device_settings())
         ttk.Label(self, textvariable=self._status, anchor="w").pack(fill="x", pady=(6, 0))
 
@@ -81,9 +81,9 @@ class MainWindow(ttk.Frame):
 
     # --- layout -----------------------------------------------------------------
 
-    def _build_connection_row(self) -> None:
-        row = ttk.LabelFrame(self, text="Serial port", padding=6)
-        row.pack(fill="x")
+    def _build_connection_box(self, parent: tk.Misc) -> ttk.LabelFrame:
+        """The port selection; it lives on the Device page."""
+        row = ttk.LabelFrame(parent, text="Serial port", padding=6)
         self._port_box = ttk.Combobox(row, textvariable=self._port_choice, state="readonly", width=50)
         self._port_box.pack(side="left", fill="x", expand=True)
         self._refresh_button = ttk.Button(row, text="Refresh", command=self._refresh_ports)
@@ -92,8 +92,7 @@ class MainWindow(ttk.Frame):
         self._connect_button.pack(side="left", padx=(6, 0))
         self._scan_button = ttk.Button(row, text="Scan", command=self._scan)
         self._scan_button.pack(side="left", padx=(6, 0))
-        self._mute_all_button = ttk.Button(row, text="MUTE ALL", command=self._mute_all)
-        self._mute_all_button.pack(side="left", padx=(18, 0))
+        return row
 
     def _build_traffic_page(self, parent: tk.Misc) -> ttk.Frame:
         page = ttk.Frame(parent, padding=8)
@@ -170,7 +169,7 @@ class MainWindow(ttk.Frame):
         self._connect_button.config(text="Disconnect" if connected else "Connect")
         self._port_box.config(state="disabled" if connected else "readonly")
         self._refresh_button.config(state="disabled" if connected else "normal")
-        for widget in (self._scan_button, self._send_button, self._mute_all_button):
+        for widget in (self._scan_button, self._send_button):
             widget.config(state="normal" if connected else "disabled")
 
     # --- sending ------------------------------------------------------------------
@@ -184,13 +183,6 @@ class MainWindow(ttk.Frame):
 
     def _amplifier_ready(self) -> bool:
         return self._session is not None and self._session.device_id is not None
-
-    def _mute_all(self) -> None:
-        """Panic button: mute every channel, inputs and outputs, right away."""
-        if self._amplifier_ready():
-            for page in self._channel_pages:
-                page.set_muted(True)
-        self._send_commands([commands.mute(channel, True) for channel in CHANNELS])
 
     def _with_amplifier(self, action: Callable[[AmplifierSession], None]) -> None:
         """Run ``action`` if an amplifier has answered; otherwise tell the user why not."""
@@ -310,6 +302,6 @@ class MainWindow(ttk.Frame):
 def run() -> None:
     root = tk.Tk()
     root.title(APP_TITLE)
-    root.minsize(1240, 850)
+    root.minsize(1240, 800)
     MainWindow(root)
     root.mainloop()
