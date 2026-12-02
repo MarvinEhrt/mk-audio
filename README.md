@@ -69,6 +69,9 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 A settings file is this tool's own JSON format, not the original's `.dr`/`.dw`.
 Loading one only fills the controls; nothing is sent until you press Send.
+**Export as CSV...** writes the same values as a table (channel, group, band,
+parameter, value, unit) for documentation or a spreadsheet. It cannot be
+loaded back; use the JSON file for that.
 
 ## What is implemented
 
@@ -179,7 +182,8 @@ records, then the active preset, device name and preset names; see
 `settings.py` for the layout.
 
 Code layout: `protocol.py` (framing), `commands.py` (encodings),
-`settings.py` (settings model, block decoder, files), `transport.py` (serial
+`settings.py` (settings model, block decoder, files), `settings_csv.py`
+(CSV export), `transport.py` (serial
 port), `session.py` (connect sequence, acknowledgements), `response.py` (response
 model for the graph), `gui.py`, `channel_page.py`, `device_page.py`,
 `eq_graph.py`, `widgets.py` (user interface).

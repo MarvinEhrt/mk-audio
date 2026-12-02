@@ -28,6 +28,7 @@ class DeviceActions:
     factory_reset: Callable[[], None]
     save_file: Callable[[], None]
     load_file: Callable[[], None]
+    export_csv: Callable[[], None]
 
 
 class DevicePage(ttk.Frame):
@@ -87,6 +88,7 @@ class DevicePage(ttk.Frame):
                  ttk.Button(box, text="Load from file...", command=self._actions.load_file))
         ttk.Label(box, text="Loading only fills the controls;\nnothing is sent until you press Send.",
                   justify="left").grid(row=1, column=0, columnspan=2, sticky="w", padx=3)
+        grid_row(2, ttk.Button(box, text="Export as CSV...", command=self._actions.export_csv))
 
     def _build_presets(self, parent: tk.Misc) -> None:
         box = ttk.LabelFrame(parent, text="Presets (stored in the amplifier)", padding=6)

@@ -8,7 +8,7 @@ from collections.abc import Callable
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
-from . import protocol, settings
+from . import protocol, settings, settings_csv
 from .channel_page import ChannelPage
 from .commands import CHANNELS
 from .device_page import PAGE_TITLE as DEVICE_PAGE_TITLE
@@ -66,6 +66,7 @@ class MainWindow(ttk.Frame):
             factory_reset=lambda: self._with_amplifier(lambda session: session.factory_reset()),
             save_file=self._save_settings_file,
             load_file=self._load_settings_file,
+            export_csv=self._export_settings_csv,
         ), self._build_connection_box)
         pages.add(self._device_page, text=DEVICE_PAGE_TITLE)
         pages.add(self._build_traffic_page(pages), text="Traffic")
@@ -207,14 +208,22 @@ class MainWindow(ttk.Frame):
         return device
 
     def _save_settings_file(self) -> None:
+        self._write_settings(".json", settings.save_file, "saved")
+
+    def _export_settings_csv(self) -> None:
+        self._write_settings(".csv", settings_csv.export_file, "exported")
+
+    def _write_settings(self, extension: str, write: Callable[[str, DeviceSettings], None], done: str) -> None:
+        """Ask for a file name and write what is on the pages with ``write``."""
         try:
             device = self._collect_settings()
         except ValueError as error:
             messagebox.showwarning(APP_TITLE, str(error))
             return
-        path = filedialog.asksaveasfilename(defaultextension=".json", initialfile="mk-audio-settings.json")
-        if path and self._written(path, lambda: settings.save_file(path, device)):
-            self._status.set(f"Settings saved to {path}")
+        path = filedialog.asksaveasfilename(defaultextension=extension,
+                                            initialfile=f"mk-audio-settings{extension}")
+        if path and self._written(path, lambda: write(path, device)):
+            self._status.set(f"Settings {done} to {path}")
 
     @staticmethod
     def _written(path: str, write: Callable[[], None]) -> bool:
