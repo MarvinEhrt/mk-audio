@@ -28,6 +28,7 @@ class DeviceActions:
     factory_reset: Callable[[], None]
     save_file: Callable[[], None]
     load_file: Callable[[], None]
+    export_csv: Callable[[], None]
 
 
 class DevicePage(ttk.Frame):
@@ -36,6 +37,7 @@ class DevicePage(ttk.Frame):
         super().__init__(parent, padding=8)
         self._actions = actions
         self._preset_names = [""] * PRESET_COUNT
+        self._active_preset = 0  # as last reported by the amplifier or a file; 0 = unknown
         self._device_name = tk.StringVar()
         self._current_preset = tk.StringVar(value="Active preset: unknown")
         self._preset_choice = tk.StringVar()
@@ -87,6 +89,7 @@ class DevicePage(ttk.Frame):
                  ttk.Button(box, text="Load from file...", command=self._actions.load_file))
         ttk.Label(box, text="Loading only fills the controls;\nnothing is sent until you press Send.",
                   justify="left").grid(row=1, column=0, columnspan=2, sticky="w", padx=3)
+        grid_row(2, ttk.Button(box, text="Export as CSV...", command=self._actions.export_csv))
 
     def _build_presets(self, parent: tk.Misc) -> None:
         box = ttk.LabelFrame(parent, text="Presets (stored in the amplifier)", padding=6)
@@ -109,7 +112,7 @@ class DevicePage(ttk.Frame):
         self._device_name.set(settings.device_name)
         self._preset_names = list(settings.preset_names)
         self._refresh_preset_list()
-        active = settings.current_preset
+        active = self._active_preset = settings.current_preset
         self._current_preset.set(f"Active preset: {active}" if active else "Active preset: unknown")
         if 1 <= active <= PRESET_COUNT:
             self._preset_box.current(active - 1)
@@ -125,6 +128,7 @@ class DevicePage(ttk.Frame):
     def collect(self, settings: DeviceSettings) -> None:
         """Store this page's values in ``settings``."""
         settings.device_name = self._device_name.get()
+        settings.current_preset = self._active_preset
         settings.preset_names = list(self._preset_names)
         for output in OUTPUTS:
             settings.channels[len(INPUTS) + output.index].fed_by_inputs = [
